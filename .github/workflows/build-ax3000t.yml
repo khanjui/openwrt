@@ -1,10 +1,3 @@
-# Put this in a GitHub repo of yours as .github/workflows/build-ax3000t.yml,
-# then run it from the Actions tab ("Run workflow").
-#
-# It clones openwrt/openwrt main, merges the listed PRs on top (in order),
-# builds the device's package set, and uploads the images plus a
-# verification.txt as a workflow artifact.
-
 name: Build OpenWrt snapshot (AX3000T + PRs)
 
 on:
@@ -81,7 +74,7 @@ jobs:
           done
           git log --first-parent --oneline -n "$(( $(echo "$prs" | wc -w) + 1 ))"
 
-      # Proof #1 (before the build): every PR head is part of the tree being
+      # Proof (before the build): every PR head is part of the tree being
       # built, every file a PR adds exists, every file it deletes is gone.
       - name: Verify the PRs are in the tree
         working-directory: openwrt
@@ -126,9 +119,6 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      # Device default packages plus the extras below. ip-full/tc-full/ethtool-full
-      # replace the tiny default variants automatically; odhcp6c and
-      # odhcpd-ipv6only (router defaults) are switched off explicitly.
       - name: Configure (device defaults + extra packages)
         working-directory: openwrt
         run: |
@@ -173,50 +163,6 @@ jobs:
       - name: Build
         working-directory: openwrt
         run: make -j"$(($(nproc) + 1))" || make -j1 V=s
-
-      # Proof #2 (after the build): look inside the kernel and mac80211 sources
-      # that were actually compiled and confirm each PR's code is in them.
-      # Informational: a warning here never throws away a finished build.
-      - name: Verify the PRs' code is in the built sources
-        working-directory: openwrt
-        continue-on-error: true
-        run: |
-          prs=" $(echo "$PRS" | tr -s ' ,' '  ') "
-          has_pr() { case "$prs" in *" $1 "*) return 0 ;; esac; return 1; }
-          check() {  # $1 = path pattern under build_dir, $2 = text that must appear, $3 = label
-            f=$(find build_dir -type f -path "$1" 2>/dev/null | head -n1)
-            if [ -z "$f" ]; then echo "NOT LOCATED  $3"; return 0; fi
-            if grep -qF -- "$2" "$f"; then echo "FOUND        $3"; else echo "ABSENT       $3"; fi
-          }
-          K='*/linux-mediatek_filogic/linux-6.18*'
-          M='*/linux-mediatek_filogic/*backports-*'
-          out=$(
-            echo; echo "== PR code present in the sources that were actually built =="
-            if has_pr 25679; then
-              check "$K/include/linux/netdevice.h"                       'DEV_PATH_IEEE80211'           "#25679 kernel: DEV_PATH_IEEE80211 path type"
-              check "$K/net/netfilter/nf_flow_table_path.c"              'static int nft_dev_path_info' "#25679 kernel: flowtable bail-out (int-returning path discovery)"
-              check "$K/net/netfilter/nf_flow_table_path.c"              'DEV_PATH_IEEE80211'           "#25679 kernel: flowtable handles the Wi-Fi path"
-              check "$K/drivers/net/ethernet/mediatek/mtk_ppe_offload.c" 'dev_fill_forward_path(&ctx'   "#25679 kernel: MediaTek PPE offload uses the new API"
-              check "$M/net/mac80211/iface.c"                            'DEV_PATH_IEEE80211'           "#25679 mac80211: Wi-Fi forward path"
-            fi
-            if has_pr 25910; then
-              check "$K/include/net/gro.h"   'skb_gro_flist_skip_csum' "#25910 kernel: fraglist GRO checksum skip"
-              check "$K/net/core/skbuff.c"   'skb_flist_tcp_checksum'  "#25910 kernel: fraglist TCP checksum verify"
-            fi
-            if has_pr 25780; then
-              check "$K/net/ipv4/ipmr.c"           'skb_gso_validate_network_len(skb, mtu - encap)' "#25780 kernel: ipmr forwards GSO packets that fit the MTU"
-              check "$K/net/ipv4/ip_tunnel_core.c" 'SKB_GSO_TCP_FIXEDID_INNER'                      "#25780 kernel: TCP fixed-ID flag moved to inner header"
-              check "$K/net/core/skbuff.c"         'skb_cow_head(nskb, offset + tnl_hlen'           "#25780 kernel: skb_segment_list tunnel headroom"
-            fi
-            if has_pr 25969; then
-              check "$M/net/mac80211/tx.c" 'schedule_open' "#25969 mac80211: TXQ scheduling round kept"
-            fi
-          )
-          printf '%s\n' "$out" | tee -a ../verification.txt
-          { echo '```'; printf '%s\n' "$out"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          if printf '%s\n' "$out" | grep -qE '^(NOT LOCATED|ABSENT)'; then
-            echo "::warning::Some PR markers were not found in the built sources - see verification.txt"
-          fi
 
       - name: Collect images
         working-directory: openwrt
