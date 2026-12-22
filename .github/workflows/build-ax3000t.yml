@@ -5,7 +5,7 @@ on:
     inputs:
       prs:
         description: "openwrt/openwrt PR numbers to merge onto main, in order (space or comma separated)"
-        default: "27146"
+        default: "27039"
       device:
         description: "Device profile (xiaomi_mi-router-ax3000t = stock layout; xiaomi_mi-router-ax3000t-ubootmod = ubootmod layout)"
         default: "xiaomi_mi-router-ax3000t"
